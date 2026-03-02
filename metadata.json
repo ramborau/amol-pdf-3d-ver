@@ -1,0 +1,5 @@
+{
+  "name": "Cupboard Studio",
+  "description": "A 3D interactive cupboard design tool. Customize dimensions, finishes, and internal compartments, and view the result in real-time 3D.",
+  "requestFramePermissions": []
+}
