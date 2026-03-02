@@ -29,12 +29,17 @@ export function RenderModal({ dataUrl, onClose }: RenderModalProps) {
 
       const promises = prompts.map(prompt => 
         ai.models.generateContent({
-          model: 'gemini-3-pro-image-preview',
+          model: 'gemini-2.5-flash-image',
           contents: {
             parts: [
-              { text: prompt },
-              { inlineData: { data: dataUrl.split(',')[1], mimeType: 'image/jpeg' } }
+              { inlineData: { data: dataUrl.split(',')[1], mimeType: 'image/jpeg' } },
+              { text: prompt }
             ]
+          },
+          config: {
+            imageConfig: {
+              aspectRatio: "16:9"
+            }
           }
         }).then(response => {
           const imagePart = response.candidates?.[0]?.content?.parts?.find(p => p.inlineData);
@@ -44,6 +49,7 @@ export function RenderModal({ dataUrl, onClose }: RenderModalProps) {
           return null;
         }).catch(err => {
           console.error("Error generating image:", err);
+          setError(err.message || String(err));
           return null;
         })
       );
@@ -54,7 +60,8 @@ export function RenderModal({ dataUrl, onClose }: RenderModalProps) {
       if (validImages.length > 0) {
         setRenderedImages(validImages);
       } else {
-        setError('Failed to generate images. Please try again.');
+        // If all failed, show the last error
+        setError(error || 'Failed to generate images. Please try again.');
       }
     } catch (e: any) {
       console.error(e);
@@ -88,7 +95,7 @@ export function RenderModal({ dataUrl, onClose }: RenderModalProps) {
                 {rendering ? (
                   <>
                     <Loader2 className="w-12 h-12 text-orange-500 animate-spin mb-4" />
-                    <p className="text-gray-900 font-medium">Rendering 4 images with Gemini Nano Banana Pro...</p>
+                    <p className="text-gray-900 font-medium">Rendering 4 images with Gemini 2.5 Flash Image...</p>
                     <p className="text-gray-500 text-sm mt-2">This may take a minute as it generates multiple views.</p>
                   </>
                 ) : (
