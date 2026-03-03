@@ -1,0 +1,27 @@
+// Auto-generated asset map
+export const ASSET_MAP: Record<string, { title: string; url: string }> = {
+  'hanging_rail': { title: 'Standard Hanging Rail', url: '/models/model_hanging_rail.glb' },
+  'storage_shelf': { title: 'Adjustable Storage Shelf', url: '/models/model_storage_shelf.glb' },
+  'sliding_tray': { title: 'Sliding Pull-Out Tray', url: '/models/model_sliding_tray.glb' },
+  'sliding_tray_organizer': { title: 'Sliding Tray with Organizer Insert', url: '/models/model_sliding_tray_organizer.glb' },
+  'sliding_tray_mat': { title: 'Sliding Tray with Drawer Mat', url: '/models/model_sliding_tray_mat.glb' },
+  'sliding_tray_divider': { title: 'Sliding Tray with Divider System', url: '/models/model_sliding_tray_divider.glb' },
+  'trouser_rack': { title: 'Pull-Out Trouser Hanger Rack', url: '/models/model_trouser_rack.glb' },
+  'drawer_compact': { title: 'Compact Storage Drawer', url: '/models/model_drawer_compact.glb' },
+  'drawer_solid': { title: 'Classic Solid Drawer', url: '/models/model_drawer_compact.glb' },
+  'drawer_glass_front': { title: 'Glass Front Display Drawer', url: '/models/model_drawer_glass_front.glb' },
+  'drawer_framed': { title: 'Framed Panel Drawer', url: '/models/model_drawer_framed.glb' },
+  'drawer_framed_glass': { title: 'Framed Glass Premium Drawer', url: '/models/model_drawer_framed_glass.glb' },
+  'basket_wire': { title: 'Wire Mesh Pull-Out Basket', url: '/models/model_basket_wire.glb' },
+  'basket_solid': { title: 'Solid Metal Pull-Out Basket', url: '/models/model_basket_solid.glb' },
+  'shoe_shelf': { title: 'Pull-Out Shoe Storage Shelf', url: '/models/model_shoe_shelf.glb' },
+  'storage_organisers': { title: 'Storage & Organisers', url: '/models/model_storage_organisers.glb' },
+  'fabric_shoe_box_2': { title: 'Fabric Shoe Storage Box – 2 Pack', url: '/models/model_fabric_shoe_box_2.glb' },
+  'fabric_case_medium': { title: 'Fabric Storage Case – Medium', url: '/models/model_fabric_case_medium.glb' },
+  'fabric_case_large': { title: 'Fabric Storage Case – Large', url: '/models/model_fabric_case_large.glb' },
+  'foldable_shoe_box_4': { title: 'Foldable Shoe Storage Box – 4 Pack', url: '/models/model_foldable_shoe_box_4.glb' },
+  'underbed_case': { title: 'Large Underbed Storage Case', url: '/models/model_underbed_case.glb' },
+  'drawer_base_mat': { title: 'Drawer Base Mat', url: '/models/model_drawer_base_mat.glb' },
+  'drawer_organizer_set_6': { title: 'Drawer Organizer Box Set – 6 Pieces', url: '/models/model_drawer_organizer_set_6.glb' },
+};
+export type UserCompartментType = keyof typeof ASSET_MAP;

@@ -1,58 +1,49 @@
-import React, { useRef, useState, useMemo } from 'react';
-import { useFrame } from '@react-three/fiber';
-import { useStore, Section } from '../store';
+import React, { useRef, useMemo, useEffect, useState } from 'react';
+import { useFrame, useLoader, useThree } from '@react-three/fiber';
+import { useGLTF } from '@react-three/drei';
+import { useStore, Section, checkCollision } from '../store';
+import { ASSET_MAP } from '../assetMap';
 import * as THREE from 'three';
+import { TextureLoader } from 'three';
 
 const PANEL_THICKNESS = 2; // cm
 
-function generateWoodTexture(baseColor: string, grainColor: string) {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
-  
-  ctx.fillStyle = baseColor;
-  ctx.fillRect(0, 0, 512, 512);
-  
-  ctx.fillStyle = grainColor;
-  for (let i = 0; i < 2000; i++) {
-    const x = Math.random() * 512;
-    const y = Math.random() * 512;
-    const w = Math.random() * 2 + 1;
-    const h = Math.random() * 50 + 20;
-    ctx.globalAlpha = Math.random() * 0.3;
-    ctx.fillRect(x, y, w, h);
-  }
-  
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  return tex;
+// Load real wood images as textures — NO repeat, grain spans entire panel
+function useWoodTextures() {
+  const teak = useLoader(TextureLoader, '/images/wood finishes/teak.png');
+  const walnut = useLoader(TextureLoader, '/images/wood finishes/walnut.png');
+  const oak = useLoader(TextureLoader, '/images/wood finishes/oak.png');
+  const mahogany = useLoader(TextureLoader, '/images/wood finishes/Mahogany.png');
+  const sheesham = useLoader(TextureLoader, '/images/wood finishes/sheesham.png');
+
+  return useMemo(() => {
+    const textures = { teak, walnut, oak, mahogany, sheesham };
+    Object.values(textures).forEach((tex) => {
+      // NO repeat — texture covers panel once, following grain direction
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
+      tex.repeat.set(1, 1);
+      tex.offset.set(0, 0);
+      tex.needsUpdate = true;
+    });
+    return textures;
+  }, [teak, walnut, oak, mahogany, sheesham]);
 }
 
-const woodTextures = {
-  teak: generateWoodTexture('#d1a779', '#9c6b30'),
-  walnut: generateWoodTexture('#5c4033', '#3e2723'),
-  oak: generateWoodTexture('#d2b48c', '#a0522d'),
-  mahogany: generateWoodTexture('#4a0e0e', '#2a0808'),
-  sheesham: generateWoodTexture('#5e2c04', '#3a1800'),
-};
-
-const getMaterialProps = (finish: string, color: string, woodPattern: string) => {
-  const baseProps = { 
-    transparent: false, 
-    transmission: 0, 
-    opacity: 1, 
-    clearcoat: 0, 
-    clearcoatRoughness: 0, 
-    thickness: 0, 
-    ior: 1.5 
+function getMaterialProps(finish: string, color: string, woodTexture: THREE.Texture | null, woodTint: string = '#ffffff') {
+  const baseProps = {
+    transparent: false,
+    transmission: 0,
+    opacity: 1,
+    clearcoat: 0,
+    clearcoatRoughness: 0,
+    thickness: 0,
+    ior: 1.5
   };
   if (finish === 'frosted_glass') {
     return {
       ...baseProps,
-      color: new THREE.Color('#ffffff'),
+      color: new THREE.Color(color),
       transmission: 0.9,
       opacity: 1,
       transparent: true,
@@ -77,70 +68,195 @@ const getMaterialProps = (finish: string, color: string, woodPattern: string) =>
       roughness: 0.9,
       metalness: 0.1,
     };
-  } else {
+  } else if (finish === 'metallic') {
     return {
       ...baseProps,
       color: new THREE.Color(color),
-      map: woodTextures[woodPattern as keyof typeof woodTextures] || woodTextures.oak,
-      roughness: 0.8,
+      roughness: 0.2,
+      metalness: 0.8,
+    };
+  } else {
+    // wood finish — use real texture, no repeat, tinted by woodTint
+    return {
+      ...baseProps,
+      color: new THREE.Color(woodTint),
+      map: woodTexture,
+      roughness: 0.75,
       metalness: 0.05,
     };
   }
-};
+}
 
 interface HandleProps {
   style: string;
   color: string;
-  position: [number, number, number];
-  rotation?: [number, number, number];
+  finish: 'matte' | 'metallic' | 'glossy';
+  size: number; // multiplier
+  panelType: 'door' | 'drawer';
+  panelW: number;
+  panelH: number;
+  thickness: number;
+  side?: 'left' | 'right';
 }
 
-function Handle({ style, color, position, rotation = [0, 0, 0] }: HandleProps) {
-  if (style === 'hidden') return null;
+function Handle({ style, color, finish, size, panelType, panelW, panelH, thickness, side }: HandleProps) {
+  if (style === 'none' || style === 'hidden') return null;
 
-  const mat = <meshStandardMaterial color={color} metalness={0.9} roughness={0.1} />;
+  const matProps: any = { color, roughness: 0.1, metalness: 0.9 };
+  if (finish === 'matte') { matProps.roughness = 0.9; matProps.metalness = 0.1; }
+  else if (finish === 'glossy') { matProps.roughness = 0.05; matProps.metalness = 0.1; matProps.clearcoat = 1; }
+  const mat = <meshStandardMaterial {...matProps} />;
 
-  switch (style) {
-    case 'bar':
-      return <mesh position={position} rotation={rotation}><cylinderGeometry args={[0.5, 0.5, 15, 16]} />{mat}</mesh>;
-    case 'knob':
-      return <mesh position={position}><sphereGeometry args={[1.5, 32, 32]} />{mat}</mesh>;
-    case 'edge':
-      return <mesh position={position}><boxGeometry args={[2, 10, 1]} />{mat}</mesh>;
-    case 'ring':
-      return <mesh position={position} rotation={[Math.PI / 2, 0, 0]}><torusGeometry args={[1.5, 0.3, 16, 32]} />{mat}</mesh>;
-    case 'cup':
-      return <mesh position={position} rotation={[Math.PI / 2, 0, 0]}><sphereGeometry args={[2, 32, 16, 0, Math.PI]} />{mat}</mesh>;
-    case 't-bar':
-      return (
-        <group position={position} rotation={rotation}>
-          <mesh position={[0, 0, -1]} rotation={[Math.PI / 2, 0, 0]}><cylinderGeometry args={[0.4, 0.4, 2]} />{mat}</mesh>
-          <mesh><cylinderGeometry args={[0.4, 0.4, 10]} />{mat}</mesh>
-        </group>
-      );
-    case 'bow':
-      return <mesh position={position} rotation={[0, 0, Math.PI / 2]}><torusGeometry args={[3, 0.4, 16, 32, Math.PI]} />{mat}</mesh>;
-    case 'recessed':
-      return <mesh position={position}><boxGeometry args={[3, 10, 0.5]} /><meshStandardMaterial color="#222" /></mesh>;
-    case 'leather-pull':
-      return <mesh position={position} rotation={rotation}><boxGeometry args={[1.5, 8, 0.5]} /><meshStandardMaterial color="#8b5a2b" roughness={0.9} /></mesh>;
-    case 'modern-curve':
-      return <mesh position={position} rotation={rotation}><boxGeometry args={[1.5, 12, 1.5]} />{mat}</mesh>;
-    case 'sleek-edge':
-      return <mesh position={position} rotation={rotation}><boxGeometry args={[12, 1.5, 1.5]} />{mat}</mesh>;
-    case 'pill-bar':
-      return <mesh position={position} rotation={rotation}><capsuleGeometry args={[1, 10, 4, 16]} />{mat}</mesh>;
-    case 'classic-curve':
-      return <mesh position={position} rotation={rotation}><torusGeometry args={[5, 0.6, 16, 32, Math.PI]} />{mat}</mesh>;
-    case 'square-bar':
-      return <mesh position={position} rotation={rotation}><boxGeometry args={[0.8, 14, 0.8]} />{mat}</mesh>;
-    case 'thin-bar':
-      return <mesh position={position} rotation={rotation}><cylinderGeometry args={[0.2, 0.2, 16, 16]} />{mat}</mesh>;
-    case 'modern-knob':
-      return <mesh position={position} rotation={rotation}><cylinderGeometry args={[1.2, 0.8, 2, 32]} />{mat}</mesh>;
-    default:
-      return null;
+  const isDrawer = panelType === 'drawer';
+  const isLeft = side === 'left';
+
+  let posX = 0;
+  let posY = 0;
+  let posZ = thickness / 2;
+  let rotZ = 0;
+
+  const s = size;
+  const isEdge = style.startsWith('edge-');
+  const isBar = style.startsWith('bar-');
+  const lipWidth = 2 * s;
+  const lipDepth = 2 * s;
+
+  if (isEdge) {
+    if (isDrawer) {
+      posX = 0;
+      posY = panelH / 2 - lipWidth / 2 + 0.1;
+      rotZ = Math.PI / 2;
+    } else {
+      posX = isLeft ? panelW / 2 - lipWidth / 2 + 0.1 : -panelW / 2 + lipWidth / 2 - 0.1;
+      posY = 0;
+    }
+  } else {
+    if (isDrawer) {
+       posX = 0;
+       posY = 0;
+       rotZ = Math.PI / 2;
+    } else {
+       posX = isLeft ? panelW / 2 - 4 : -panelW / 2 + 4;
+       posY = 0;
+    }
   }
+
+  const length = isDrawer ? panelW : panelH;
+
+  return (
+    <group position={[posX, posY, posZ]} rotation={[0, 0, rotZ]}>
+      <group scale={isBar ? [1, s, 1] : [s, s, s]}>
+        {style === 'knob-round' && <mesh position={[0,0,1.5]}><sphereGeometry args={[1.5, 32, 32]}/>{mat}</mesh>}
+        {style === 'knob-square' && <mesh position={[0,0,1]}><boxGeometry args={[3, 3, 2]}/>{mat}</mesh>}
+        {style === 'knob-cylinder' && <mesh position={[0,0,1]} rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[1.5, 1.5, 2, 32]}/>{mat}</mesh>}
+        {style === 'knob-cone' && <mesh position={[0,0,1]} rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[0.5, 2, 2, 32]}/>{mat}</mesh>}
+        {style === 'knob-hexagon' && <mesh position={[0,0,1]} rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[1.5, 1.5, 2, 6]}/>{mat}</mesh>}
+
+        {style === 'bar-tube' && (
+          <group>
+            <mesh position={[0, 6, 1]} rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[0.4, 0.4, 2]}/>{mat}</mesh>
+            <mesh position={[0, -6, 1]} rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[0.4, 0.4, 2]}/>{mat}</mesh>
+            <mesh position={[0, 0, 2.3]}><cylinderGeometry args={[0.6, 0.6, 16, 16]}/>{mat}</mesh>
+          </group>
+        )}
+        {style === 'bar-flat' && (
+          <group>
+            <mesh position={[0, 6, 1]}><boxGeometry args={[1, 2, 2]}/>{mat}</mesh>
+            <mesh position={[0, -6, 1]}><boxGeometry args={[1, 2, 2]}/>{mat}</mesh>
+            <mesh position={[0, 0, 2]}><boxGeometry args={[1.5, 16, 0.5]}/>{mat}</mesh>
+          </group>
+        )}
+        {style === 'bar-square' && (
+          <group>
+            <mesh position={[0, 6, 1]}><boxGeometry args={[0.8, 0.8, 2]}/>{mat}</mesh>
+            <mesh position={[0, -6, 1]}><boxGeometry args={[0.8, 0.8, 2]}/>{mat}</mesh>
+            <mesh position={[0, 0, 2]}><boxGeometry args={[0.8, 16, 0.8]}/>{mat}</mesh>
+          </group>
+        )}
+        {style === 'bar-pill' && <mesh position={[0,0,1.5]}><capsuleGeometry args={[1, 14, 16, 16]}/>{mat}</mesh>}
+        {style === 'bar-bow' && <mesh position={[0,0,0]} rotation={[0, Math.PI/2, 0]}><torusGeometry args={[8, 0.5, 16, 32, Math.PI]}/>{mat}</mesh>}
+        {style === 'bar-t-tube' && (
+          <group>
+            <mesh position={[0, 0, 1]} rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[0.5, 0.5, 2]}/>{mat}</mesh>
+            <mesh position={[0, 0, 2]}><cylinderGeometry args={[0.5, 0.5, 16, 16]}/>{mat}</mesh>
+          </group>
+        )}
+        {style === 'bar-t-square' && (
+          <group>
+            <mesh position={[0, 0, 1]}><boxGeometry args={[1, 1, 2]}/>{mat}</mesh>
+            <mesh position={[0, 0, 2]}><boxGeometry args={[1, 16, 1]}/>{mat}</mesh>
+          </group>
+        )}
+        {style === 'bar-chamfered' && <mesh position={[0,0,1]}><boxGeometry args={[1.5, 16, 1]}/>{mat}</mesh>}
+        {style === 'bar-modern-drop' && (
+          <group>
+            <mesh position={[0, 8, 1]} rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[0.4, 0.4, 2]}/>{mat}</mesh>
+            <mesh position={[0, -8, 1]} rotation={[Math.PI/2,0,0]}><cylinderGeometry args={[0.4, 0.4, 2]}/>{mat}</mesh>
+            <mesh position={[0, 0, 2]}><cylinderGeometry args={[0.4, 0.4, 16, 16]}/>{mat}</mesh>
+          </group>
+        )}
+      </group>
+
+      {!isBar && !style.startsWith('knob-') && (
+        <group>
+          {style === 'edge-flat' && (
+            <mesh position={[0, 0, lipDepth / 2]}><boxGeometry args={[lipWidth, length, lipDepth]}/>{mat}</mesh>
+          )}
+          {style === 'edge-j-profile' && (
+            <group position={[0, 0, lipDepth/2]}>
+              <mesh position={[0, 0, -lipDepth/2 + 0.2]}><boxGeometry args={[lipWidth, length, 0.4]}/>{mat}</mesh>
+              <mesh position={[lipWidth/2 - 0.2, 0, 0]}><boxGeometry args={[0.4, length, lipDepth]}/>{mat}</mesh>
+              <mesh position={[0, 0, lipDepth/2 - 0.2]}><boxGeometry args={[lipWidth, length, 0.4]}/>{mat}</mesh>
+            </group>
+          )}
+          {style === 'edge-c-profile' && (
+            <mesh position={[0, 0, lipDepth/2]}><cylinderGeometry args={[lipWidth/2, lipWidth/2, length, 16, 1, false, 0, Math.PI]}/>{mat}</mesh>
+          )}
+          {style === 'edge-angled' && (
+            <mesh position={[0, 0, lipDepth/2]} rotation={[0, Math.PI/4, 0]}><boxGeometry args={[lipWidth, length, lipWidth]}/>{mat}</mesh>
+          )}
+          {style === 'edge-minimal' && (
+            <mesh position={[0, 0, 0.5]}><boxGeometry args={[1, length, 1]}/>{mat}</mesh>
+          )}
+        </group>
+      )}
+    </group>
+  );
+}
+
+// ─── Global UV Mapping logic for wood finish ───
+// We manually set the UV coordinates of the FRONT face (material index 4)
+// so the wood grain matches exactly across the entire cabinet face.
+function mapGlobalUVs(geometry: THREE.BufferGeometry, globalX: number, globalY: number, sizeW: number, sizeH: number, cabinetW: number, cabinetH: number) {
+  const uvAttribute = geometry.attributes.uv;
+  if (!uvAttribute) return;
+  const posAttribute = geometry.attributes.position;
+  const normalAttribute = geometry.attributes.normal;
+
+  // Find vertices belonging to the front face (normal +Z)
+  for (let i = 0; i < posAttribute.count; i++) {
+    const nx = normalAttribute.getX(i);
+    const ny = normalAttribute.getY(i);
+    const nz = normalAttribute.getZ(i);
+
+    // Front face has +1 Z normal
+    if (nz > 0.9) {
+      // Local coordinate is from -size/2 to +size/2
+      const lx = posAttribute.getX(i);
+      const ly = posAttribute.getY(i);
+
+      // Convert local coordinate to Cabinet's global UV space [0, 1]
+      // where bottom-left of the entire cabinet is (0,0) and top-right is (1,1)
+      const worldX = globalX + lx;
+      const worldY = globalY + ly;
+
+      const u = (worldX + cabinetW / 2) / cabinetW;
+      const v = (worldY + cabinetH / 2) / cabinetH;
+
+      uvAttribute.setXY(i, u, v);
+    }
+  }
+  uvAttribute.needsUpdate = true;
 }
 
 interface PanelProps {
@@ -148,12 +264,12 @@ interface PanelProps {
   args: [number, number, number];
   color: string;
   finish: string;
-  woodPattern: string;
+  woodTexture: THREE.Texture | null;
+  woodTint?: string;
 }
 
-function Panel({ position, args, color, finish, woodPattern }: PanelProps) {
-  const materialProps = getMaterialProps(finish, color, woodPattern);
-
+function Panel({ position, args, color, finish, woodTexture, woodTint = '#ffffff' }: PanelProps) {
+  const materialProps = getMaterialProps(finish, color, woodTexture, woodTint);
   return (
     <mesh position={position} castShadow receiveShadow>
       <boxGeometry args={args} />
@@ -167,276 +283,493 @@ interface DoorProps {
   args: [number, number, number];
   color: string;
   finish: string;
-  woodPattern: string;
+  woodTexture: THREE.Texture | null;
+  woodTint: string;
   side: 'left' | 'right';
   width: number;
   handleStyle: string;
   handleColor: string;
+  handleFinish: 'matte' | 'metallic' | 'glossy';
+  handleSize: number;
+  doorMirror: boolean;
+  doorMirrorLights: boolean;
+  lightTemperature: '2000K' | '4000K' | '6000K';
   isOpen: boolean;
+  isSliding?: boolean;
   onClick: () => void;
+  // For global UV mapping
+  cabinetW: number;
+  cabinetH: number;
+  globalLightsOn: boolean;
 }
 
-function Door({ position, args, color, finish, woodPattern, side, width, handleStyle, handleColor, isOpen, onClick }: DoorProps) {
+function Door({ position, args, color, finish, woodTexture, woodTint, side, width, handleStyle, handleColor, handleFinish, handleSize, doorMirror, doorMirrorLights, lightTemperature, isOpen, isSliding, onClick, cabinetW, cabinetH, globalLightsOn }: DoorProps) {
   const groupRef = useRef<THREE.Group>(null);
+  const geomRef = useRef<THREE.BoxGeometry>(null);
+
+  useEffect(() => {
+    if (geomRef.current && finish === 'wood') {
+      const hingeX = side === 'left' ? -width / 2 : width / 2;
+      // position[0] is the door group's base position. The mesh sits at -hingeX locally.
+      const globalX = position[0];
+      const globalY = position[1]; // Center Y of this panel relative to cabinet center
+      // clone to avoid sharing geometry modifications
+      const clonedGeom = geomRef.current.clone();
+      mapGlobalUVs(clonedGeom, globalX, globalY, args[0], args[1], cabinetW, cabinetH);
+      geomRef.current.copy(clonedGeom);
+    }
+  }, [position, args, finish, cabinetW, cabinetH, side, width]);
 
   useFrame((state, delta) => {
     if (groupRef.current) {
-      const targetRotation = isOpen ? (side === 'left' ? -Math.PI / 2 : Math.PI / 2) : 0;
-      groupRef.current.rotation.y = THREE.MathUtils.damp(groupRef.current.rotation.y, targetRotation, 4, delta);
+      if (isSliding) {
+        const targetX = isOpen ? (side === 'left' ? -cabinetW / 2.2 : cabinetW / 2.2) : 0;
+        groupRef.current.position.x = THREE.MathUtils.damp(groupRef.current.position.x, position[0] + hingeX + targetX, 4, delta);
+        groupRef.current.rotation.y = THREE.MathUtils.damp(groupRef.current.rotation.y, 0, 4, delta);
+      } else {
+        const targetRotation = isOpen ? (side === 'left' ? -Math.PI / 2 : Math.PI / 2) : 0;
+        groupRef.current.rotation.y = THREE.MathUtils.damp(groupRef.current.rotation.y, targetRotation, 4, delta);
+        groupRef.current.position.x = position[0] + hingeX;
+      }
     }
   });
 
   const hingeX = side === 'left' ? -width / 2 : width / 2;
-  const materialProps = getMaterialProps(finish, color, woodPattern);
+  const materialProps = getMaterialProps(finish, color, woodTexture, woodTint);
+
+  const mirrorWidth = args[0] - 0.1;
+  const mirrorHeight = args[1] - 0.1;
+  const mirrorZOffset = (args[2] / 2) + 0.1;
+
+  const lightColors = {
+    '2000K': { color: '#FFB46B', emissive: '#FFB46B' },
+    '4000K': { color: '#FFD1A3', emissive: '#FFD1A3' },
+    '6000K': { color: '#F1F5FF', emissive: '#F1F5FF' }
+  };
+  const light = lightTemperature && lightColors[lightTemperature] ? lightColors[lightTemperature] : lightColors['4000K'];
+
+  const lightThickness = 1.1; // 2.2X wider profile light frame
 
   return (
     <group position={[position[0] + hingeX, position[1], position[2]]} ref={groupRef}>
-      <mesh
-        position={[-hingeX, 0, 0]}
-        onClick={(e) => {
-          e.stopPropagation();
-          onClick();
-        }}
-        castShadow
-        receiveShadow
-      >
-        <boxGeometry args={args} />
+      <mesh position={[-hingeX, 0, 0]} onClick={(e) => { e.stopPropagation(); onClick(); }} castShadow receiveShadow>
+        <boxGeometry args={args} ref={geomRef} />
         <meshPhysicalMaterial {...materialProps} />
-        
-        <Handle 
-          style={handleStyle} 
-          color={handleColor} 
-          position={[side === 'left' ? width / 2 - 4 : -width / 2 + 4, 0, PANEL_THICKNESS / 2 + 1]} 
-          rotation={[0, 0, 0]} 
-        />
+
+        {doorMirror && (
+          <group position={[0, 0, mirrorZOffset]}>
+            {/* Mirror Glass (Edge to Edge) */}
+            <mesh>
+              <boxGeometry args={[mirrorWidth, mirrorHeight, 0.2]} />
+              <meshPhysicalMaterial color="#ffffff" metalness={1} roughness={0} clearcoat={1} envMapIntensity={1.5} reflectivity={1} />
+            </mesh>
+
+            {/* Profile Light Frame (On top of mirror edges) */}
+            {doorMirrorLights && (
+              <group position={[0, 0, 0.15]}>
+                <mesh position={[0, mirrorHeight / 2 - lightThickness / 2, 0]}>
+                  <boxGeometry args={[mirrorWidth, lightThickness, 0.1]} />
+                  <meshStandardMaterial color={light.color} emissive={light.emissive} emissiveIntensity={globalLightsOn ? 10 : 0} toneMapped={false} />
+                </mesh>
+                <mesh position={[0, -mirrorHeight / 2 + lightThickness / 2, 0]}>
+                  <boxGeometry args={[mirrorWidth, lightThickness, 0.1]} />
+                  <meshStandardMaterial color={light.color} emissive={light.emissive} emissiveIntensity={globalLightsOn ? 10 : 0} toneMapped={false} />
+                </mesh>
+                <mesh position={[-mirrorWidth / 2 + lightThickness / 2, 0, 0]}>
+                  <boxGeometry args={[lightThickness, mirrorHeight - lightThickness * 2, 0.1]} />
+                  <meshStandardMaterial color={light.color} emissive={light.emissive} emissiveIntensity={globalLightsOn ? 10 : 0} toneMapped={false} />
+                </mesh>
+                <mesh position={[mirrorWidth / 2 - lightThickness / 2, 0, 0]}>
+                  <boxGeometry args={[lightThickness, mirrorHeight - lightThickness * 2, 0.1]} />
+                  <meshStandardMaterial color={light.color} emissive={light.emissive} emissiveIntensity={globalLightsOn ? 10 : 0} toneMapped={false} />
+                </mesh>
+              </group>
+            )}
+          </group>
+        )}
+
+        {/* Adjust handle Z-position outward so it sits seamlessly on the edge-to-edge mirror surface */}
+        <group position={[0, 0, doorMirror ? 0.3 : 0]}>
+          <Handle style={handleStyle} color={handleColor} finish={handleFinish} size={handleSize} panelType="door" panelW={args[0]} panelH={args[1]} thickness={PANEL_THICKNESS} side={side} />
+        </group>
       </mesh>
     </group>
   );
 }
 
-interface DrawerProps {
-  position: [number, number, number];
-  args: [number, number, number];
-  color: string;
-  finish: string;
-  woodPattern: string;
-  depth: number;
-  handleStyle: string;
-  handleColor: string;
-  interiorColor: string;
-  isOpen: boolean;
-  onClick: () => void;
-}
+function GLTFCompartment({ comp, sectionW, innerDepth, innerHeight, yLocal, centerX, activeTool, sectionId, setDragging, removeCompartment }: any) {
+  const asset = (ASSET_MAP as any)[comp.type];
+  if (!asset) return null;
 
-function Drawer({ position, args, color, finish, woodPattern, depth, handleStyle, handleColor, interiorColor, isOpen, onClick }: DrawerProps) {
-  const groupRef = useRef<THREE.Group>(null);
+  const { scene } = useGLTF(asset.url) as any;
+  const clonedScene = useMemo(() => scene.clone(true), [scene]);
 
-  useFrame((state, delta) => {
-    if (groupRef.current) {
-      const targetZ = isOpen ? position[2] + depth * 0.8 : position[2];
-      groupRef.current.position.z = THREE.MathUtils.damp(groupRef.current.position.z, targetZ, 4, delta);
-    }
-  });
+  const targetH = Math.max(2, comp.heightRatio * innerHeight);
+  const INTERIOR_GAP = 5;
+  const PANEL_THICKNESS = 2;
 
-  const frontArgs: [number, number, number] = [args[0], args[1], PANEL_THICKNESS];
-  const materialProps = getMaterialProps(finish, color, woodPattern);
-  
+  const { box, size, center } = useMemo(() => {
+    const b = new THREE.Box3().setFromObject(clonedScene);
+    const s = new THREE.Vector3();
+    const c = new THREE.Vector3();
+    b.getSize(s);
+    b.getCenter(c);
+    return { box: b, size: s, center: c };
+  }, [clonedScene]);
+
+  const sX = size.x === 0 ? 1 : (sectionW - 1) / size.x;
+  const sY = size.y === 0 ? 1 : targetH / size.y;
+  const sZ = size.z === 0 ? 1 : (innerDepth - INTERIOR_GAP - 1) / size.z;
+
+  const isRod = comp.type.includes('rail');
+  const scaleX = isRod ? sX : sX;
+  const scaleY = isRod ? Math.min(sX, sZ) : sY;
+  const scaleZ = isRod ? Math.min(sX, sZ) : sZ;
+
   return (
-    <group position={position} ref={groupRef}>
-      <mesh
-        position={[0, 0, depth / 2 - PANEL_THICKNESS / 2]}
-        onClick={(e) => {
+    <group
+      position={[centerX, yLocal, PANEL_THICKNESS / 2 - INTERIOR_GAP / 2]}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        if (activeTool !== 'delete') setDragging({ sid: sectionId, cid: comp.id });
+      }}
+      onPointerUp={() => setDragging(null)}
+      onClick={(e) => {
+        if (activeTool === 'delete') {
           e.stopPropagation();
-          onClick();
-        }}
-        castShadow
-        receiveShadow
-      >
-        <boxGeometry args={frontArgs} />
-        <meshPhysicalMaterial {...materialProps} />
-        
-        <Handle 
-          style={handleStyle} 
-          color={handleColor} 
-          position={[0, 0, PANEL_THICKNESS / 2 + 1]} 
-          rotation={[0, 0, Math.PI / 2]} 
-        />
-      </mesh>
-      
-      {/* Box */}
-      <mesh position={[0, -args[1]/2 + PANEL_THICKNESS/2, 0]}>
-        <boxGeometry args={[args[0] - 2, PANEL_THICKNESS, depth - 2 * PANEL_THICKNESS]} />
-        <meshStandardMaterial color={interiorColor} />
-      </mesh>
-      <mesh position={[-args[0]/2 + PANEL_THICKNESS/2, 0, 0]}>
-        <boxGeometry args={[PANEL_THICKNESS, args[1] - 2, depth - 2 * PANEL_THICKNESS]} />
-        <meshStandardMaterial color={interiorColor} />
-      </mesh>
-      <mesh position={[args[0]/2 - PANEL_THICKNESS/2, 0, 0]}>
-        <boxGeometry args={[PANEL_THICKNESS, args[1] - 2, depth - 2 * PANEL_THICKNESS]} />
-        <meshStandardMaterial color={interiorColor} />
-      </mesh>
-      <mesh position={[0, 0, -depth/2 + PANEL_THICKNESS/2]}>
-        <boxGeometry args={[args[0] - 2, args[1] - 2, PANEL_THICKNESS]} />
-        <meshStandardMaterial color={interiorColor} />
-      </mesh>
+          removeCompartment(sectionId, comp.id);
+        }
+      }}
+    >
+      <group scale={[scaleX, scaleY, scaleZ]} position={[-center.x * scaleX, -box.min.y * scaleY, -center.z * scaleZ]}>
+        <primitive object={clonedScene} />
+      </group>
     </group>
   );
 }
 
 export function Cupboard3D() {
-  const { 
-    width, height, depth, 
-    cabinetFinish, doorFinish, drawerFinish, 
-    cabinetColor, doorColor, drawerColor, interiorColor, handleColor, 
-    cabinetWoodPattern, doorWoodPattern, drawerWoodPattern, handleStyle, 
-    sections, openStates, toggleOpen 
+  const { gl, camera, scene } = useThree();
+  const [dragging, setDragging] = useState<{sid: string, cid: string} | null>(null);
+  const {
+    width, height, depth,
+    cabinetFinish, doorFinish, drawerFinish, interiorFinish,
+    cabinetColor, doorColor, drawerColor, interiorColor, handleColor, handleFinish, handleSize,
+    cabinetWoodPattern, doorWoodPattern, drawerWoodPattern, interiorWoodPattern,
+    cabinetWoodTint, doorWoodTint, drawerWoodTint, interiorWoodTint, handleStyle,
+    interiorProfileLights, doorMirror, doorMirrorLights, lightTemperature, globalLightsOn,
+    numSections, globalDoorType, sections, openStates, toggleOpen, activeTool, addCompartment, removeCompartment, updateCompartment
   } = useStore();
+
+  const woodTextures = useWoodTextures();
+
+  const cabinetTex = woodTextures[cabinetWoodPattern as keyof typeof woodTextures] || woodTextures.oak;
+  const doorTex = woodTextures[doorWoodPattern as keyof typeof woodTextures] || woodTextures.oak;
+  const drawerTex = woodTextures[drawerWoodPattern as keyof typeof woodTextures] || woodTextures.oak;
+  const interiorTex = woodTextures[interiorWoodPattern as keyof typeof woodTextures] || woodTextures.oak;
+
+  const interiorProps = getMaterialProps(interiorFinish, interiorColor, interiorTex, interiorWoodTint);
 
   const innerWidth = width - PANEL_THICKNESS * 2;
   const innerHeight = height - PANEL_THICKNESS * 2;
   const innerDepth = depth - PANEL_THICKNESS;
+  const INTERIOR_GAP = 5;
 
-  const totalRatio = sections.reduce((sum, s) => sum + s.heightRatio, 0);
+  // Columns are equally divided by numSections
+  const lightColors = {
+    '2000K': { color: '#ffcc99', emissive: '#ff9933' },
+    '4000K': { color: '#fffbe6', emissive: '#ffea8c' },
+    '6000K': { color: '#e4f0ff', emissive: '#99ccff' }
+  };
+  const light = lightColors[lightTemperature];
 
-  let currentY = innerHeight / 2;
+  const handleInteriorClick = (e: any) => {
+    e.stopPropagation();
+    if (activeTool === 'none' || activeTool === 'delete') return;
+
+    const localX = e.point.x;
+    const localY = e.point.y - height / 2;
+
+    const sectionW = innerWidth / numSections;
+    const sectionIndex = Math.min(Math.max(Math.floor((localX + innerWidth / 2) / sectionW), 0), numSections - 1);
+    const targetSection = sections[sectionIndex];
+
+    if (!targetSection) return;
+
+    const posY = Math.max(0, Math.min(1, (localY + innerHeight / 2) / innerHeight));
+
+    const isDrawerOrBasket = activeTool.startsWith('drawer') || activeTool.startsWith('basket_') || activeTool.includes('case') || activeTool.includes('box');
+
+    addCompartment(targetSection.id, {
+      id: `c${Date.now()}`,
+      type: activeTool as any,
+      posY,
+      heightRatio: isDrawerOrBasket ? 0.075 : 0.05
+    });
+  };
+
+  // HTML5 Drag and Drop into the 3D Canvas
+  useEffect(() => {
+    const handleDragOver = (e: DragEvent) => e.preventDefault();
+
+    const handleDrop = (e: DragEvent) => {
+      e.preventDefault();
+      const type = e.dataTransfer?.getData('compartmentType');
+      if (!type) return;
+
+      const rect = gl.domElement.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      const y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+
+      const raycaster = new THREE.Raycaster();
+      raycaster.setFromCamera(new THREE.Vector2(x, y), camera);
+
+      // Find intersection with the back panel (which is at z = -depth/2 + PANEL_THICKNESS/2)
+      // The Cupboard is at position [0, height/2, 0] in world space
+      const planeZ = -depth / 2 + PANEL_THICKNESS / 2;
+      const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -planeZ);
+      const targetPoint = new THREE.Vector3();
+      raycaster.ray.intersectPlane(plane, targetPoint);
+
+      if (targetPoint) {
+        // Convert world coords to local coords of the cupboard group
+        const localX = targetPoint.x;
+        const localY = targetPoint.y - height / 2;
+
+        const sectionW = innerWidth / numSections;
+        const sectionIndex = Math.min(Math.max(Math.floor((localX + innerWidth / 2) / sectionW), 0), numSections - 1);
+        const targetSection = sections[sectionIndex];
+        if (!targetSection) return;
+
+        const posY = Math.max(0, Math.min(1, (localY + innerHeight / 2) / innerHeight));
+
+        const isDrawerOrBasket = type.startsWith('drawer') || type.startsWith('basket_') || type.includes('case') || type.includes('box');
+        const heightRatio = type === 'safe_locker' ? 0.2 : isDrawerOrBasket ? 0.075 : 0.05;
+
+        // Check collision before adding
+        if (checkCollision(sections, targetSection.id, null, posY, heightRatio)) {
+          return;
+        }
+
+        addCompartment(targetSection.id, {
+          id: `c${Date.now()}`,
+          type: type as any,
+          posY,
+          heightRatio
+        });
+      }
+    };
+
+    const canvasDom = gl.domElement;
+    canvasDom.addEventListener('dragover', handleDragOver);
+    canvasDom.addEventListener('drop', handleDrop);
+
+    return () => {
+      canvasDom.removeEventListener('dragover', handleDragOver);
+      canvasDom.removeEventListener('drop', handleDrop);
+    };
+  }, [gl, camera, sections, width, height, depth, numSections]);
 
   return (
     <group position={[0, height / 2, 0]}>
       {/* Outer Frame */}
-      <Panel position={[-width / 2 + PANEL_THICKNESS / 2, 0, 0]} args={[PANEL_THICKNESS, height, depth]} color={cabinetColor} finish={cabinetFinish} woodPattern={cabinetWoodPattern} />
-      <Panel position={[width / 2 - PANEL_THICKNESS / 2, 0, 0]} args={[PANEL_THICKNESS, height, depth]} color={cabinetColor} finish={cabinetFinish} woodPattern={cabinetWoodPattern} />
-      <Panel position={[0, height / 2 - PANEL_THICKNESS / 2, 0]} args={[innerWidth, PANEL_THICKNESS, depth]} color={cabinetColor} finish={cabinetFinish} woodPattern={cabinetWoodPattern} />
-      <Panel position={[0, -height / 2 + PANEL_THICKNESS / 2, 0]} args={[innerWidth, PANEL_THICKNESS, depth]} color={cabinetColor} finish={cabinetFinish} woodPattern={cabinetWoodPattern} />
-      
+      <Panel position={[-width / 2 + PANEL_THICKNESS / 2, 0, 0]} args={[PANEL_THICKNESS, height, depth]} color={cabinetColor} finish={cabinetFinish} woodTexture={cabinetTex} woodTint={cabinetWoodTint} />
+      <Panel position={[width / 2 - PANEL_THICKNESS / 2, 0, 0]} args={[PANEL_THICKNESS, height, depth]} color={cabinetColor} finish={cabinetFinish} woodTexture={cabinetTex} woodTint={cabinetWoodTint} />
+      <Panel position={[0, height / 2 - PANEL_THICKNESS / 2, 0]} args={[innerWidth, PANEL_THICKNESS, depth]} color={cabinetColor} finish={cabinetFinish} woodTexture={cabinetTex} woodTint={cabinetWoodTint} />
+      <Panel position={[0, -height / 2 + PANEL_THICKNESS / 2, 0]} args={[innerWidth, PANEL_THICKNESS, depth]} color={cabinetColor} finish={cabinetFinish} woodTexture={cabinetTex} woodTint={cabinetWoodTint} />
       {/* Back Panel */}
-      <Panel position={[0, 0, -depth / 2 + PANEL_THICKNESS / 2]} args={[innerWidth, innerHeight, PANEL_THICKNESS]} color={cabinetColor} finish={cabinetFinish} woodPattern={cabinetWoodPattern} />
+      <mesh
+        position={[0, 0, -depth / 2 + PANEL_THICKNESS / 2]}
+        castShadow
+        receiveShadow
+        onPointerMove={(e) => {
+          if (dragging) {
+            e.stopPropagation();
 
-      {/* Inner Linings (Inside side colors) */}
+            // Calculate new Y position
+            const localY = e.point.y - height / 2;
+            const posY = Math.max(0, Math.min(1, (localY + innerHeight / 2) / innerHeight));
+
+            // Calculate new X section
+            const localX = e.point.x;
+            const sectionW = innerWidth / numSections;
+            const sectionIndex = Math.min(Math.max(Math.floor((localX + innerWidth / 2) / sectionW), 0), numSections - 1);
+            const targetSection = sections[sectionIndex];
+
+            if (!targetSection) return;
+
+            // Find current compartment to get its heightRatio
+            const comp = sections.find(s => s.id === dragging.sid)?.compartments.find(c => c.id === dragging.cid);
+            if (!comp) return;
+
+            // Check for collision in the target section
+            if (!checkCollision(sections, targetSection.id, comp.id, posY, comp.heightRatio)) {
+              updateCompartment(dragging.sid, dragging.cid, { posY }, targetSection.id);
+              if (targetSection.id !== dragging.sid) {
+                setDragging({ sid: targetSection.id, cid: dragging.cid });
+              }
+            }
+          }
+        }}
+        onPointerUp={(e) => {
+          if (dragging) {
+            e.stopPropagation();
+            setDragging(null);
+          }
+        }}
+        onPointerOut={(e) => {
+          if (dragging) setDragging(null);
+        }}
+      >
+        <boxGeometry args={[innerWidth, innerHeight, PANEL_THICKNESS]} />
+        <meshPhysicalMaterial {...getMaterialProps(cabinetFinish, cabinetColor, cabinetTex, cabinetWoodTint)} />
+      </mesh>
+
+      {/* Interior Profile Lights */}
+      {interiorProfileLights && (
+        <group>
+          {/* Left Inner Strip */}
+          <mesh position={[-innerWidth / 2 + 0.2, 0, -depth / 2 + PANEL_THICKNESS + 0.2]}>
+            <boxGeometry args={[0.2, innerHeight - 2, 0.4]} />
+            <meshStandardMaterial color="#fffbe6" emissive="#ffea8c" emissiveIntensity={5} toneMapped={false} />
+          </mesh>
+          {/* Right Inner Strip */}
+          <mesh position={[innerWidth / 2 - 0.2, 0, -depth / 2 + PANEL_THICKNESS + 0.2]}>
+            <boxGeometry args={[0.2, innerHeight - 2, 0.4]} />
+            <meshStandardMaterial color="#fffbe6" emissive="#ffea8c" emissiveIntensity={5} toneMapped={false} />
+          </mesh>
+        </group>
+      )}
+
+      {/* Interior Linings */}
       <mesh position={[-innerWidth / 2 + 0.05, 0, PANEL_THICKNESS / 2]} castShadow receiveShadow>
         <boxGeometry args={[0.1, innerHeight, innerDepth]} />
-        <meshStandardMaterial color={interiorColor} />
+        <meshPhysicalMaterial {...interiorProps} />
       </mesh>
       <mesh position={[innerWidth / 2 - 0.05, 0, PANEL_THICKNESS / 2]} castShadow receiveShadow>
         <boxGeometry args={[0.1, innerHeight, innerDepth]} />
-        <meshStandardMaterial color={interiorColor} />
+        <meshPhysicalMaterial {...interiorProps} />
       </mesh>
       <mesh position={[0, innerHeight / 2 - 0.05, PANEL_THICKNESS / 2]} castShadow receiveShadow>
         <boxGeometry args={[innerWidth, 0.1, innerDepth]} />
-        <meshStandardMaterial color={interiorColor} />
+        <meshPhysicalMaterial {...interiorProps} />
       </mesh>
       <mesh position={[0, -innerHeight / 2 + 0.05, PANEL_THICKNESS / 2]} castShadow receiveShadow>
         <boxGeometry args={[innerWidth, 0.1, innerDepth]} />
-        <meshStandardMaterial color={interiorColor} />
+        <meshPhysicalMaterial {...interiorProps} />
       </mesh>
       <mesh position={[0, 0, -depth / 2 + PANEL_THICKNESS + 0.05]} castShadow receiveShadow>
         <boxGeometry args={[innerWidth, innerHeight, 0.1]} />
-        <meshStandardMaterial color={interiorColor} />
+        <meshPhysicalMaterial {...interiorProps} />
       </mesh>
-
-      {/* Sections */}
-      {sections.map((section, index) => {
-        const sectionHeight = innerHeight * (section.heightRatio / totalRatio);
-        const sectionCenterY = currentY - sectionHeight / 2;
-        const isLast = index === sections.length - 1;
-        const nextY = currentY - sectionHeight;
-
-        const divider = !isLast ? (
-          <mesh position={[0, nextY, -PANEL_THICKNESS / 2]} castShadow receiveShadow>
-            <boxGeometry args={[innerWidth, PANEL_THICKNESS, innerDepth - PANEL_THICKNESS]} />
-            <meshStandardMaterial color={interiorColor} />
+      {/* VERTICAL DIVIDERS FOR COLUMNS */}
+      {Array.from({ length: numSections - 1 }).map((_, i) => {
+        const sectionW = (innerWidth - (numSections - 1) * PANEL_THICKNESS) / numSections;
+        const xPos = -innerWidth / 2 + (i + 1) * sectionW + (i + 0.5) * PANEL_THICKNESS;
+        return (
+          <mesh key={i} position={[xPos, 0, PANEL_THICKNESS / 2]} castShadow receiveShadow>
+            <boxGeometry args={[PANEL_THICKNESS, innerHeight, innerDepth]} />
+            <meshPhysicalMaterial {...interiorProps} />
           </mesh>
-        ) : null;
-
-        currentY = nextY;
-
-        if (section.type === 'doors') {
-          const shelfSpacing = sectionHeight / ((section.shelves || 0) + 1);
-          
-          return (
-            <group key={section.id}>
-              {divider}
-              <group position={[0, sectionCenterY, 0]}>
-                {/* Internal Shelves */}
-                {Array.from({ length: section.shelves || 0 }).map((_, i) => {
-                  const yPos = sectionHeight / 2 - shelfSpacing * (i + 1);
-                  return (
-                    <mesh key={i} position={[0, yPos, -PANEL_THICKNESS / 2]} castShadow receiveShadow>
-                      <boxGeometry args={[innerWidth, PANEL_THICKNESS, innerDepth - PANEL_THICKNESS]} />
-                      <meshStandardMaterial color={interiorColor} />
-                    </mesh>
-                  );
-                })}
-
-                {/* Doors */}
-                {section.doorsType === 'single' ? (
-                  <Door
-                    position={[0, 0, depth / 2 - PANEL_THICKNESS / 2]}
-                    args={[innerWidth - 1, sectionHeight - 1, PANEL_THICKNESS]}
-                    color={doorColor}
-                    finish={doorFinish}
-                    woodPattern={doorWoodPattern}
-                    side="left"
-                    width={innerWidth - 1}
-                    handleStyle={handleStyle}
-                    handleColor={handleColor}
-                    isOpen={openStates[`${section.id}-left`]}
-                    onClick={() => toggleOpen(`${section.id}-left`)}
-                  />
-                ) : (
-                  <>
-                    <Door
-                      position={[-(innerWidth - 1) / 4, 0, depth / 2 - PANEL_THICKNESS / 2]}
-                      args={[(innerWidth - 1) / 2 - 0.5, sectionHeight - 1, PANEL_THICKNESS]}
-                      color={doorColor}
-                      finish={doorFinish}
-                      woodPattern={doorWoodPattern}
-                      side="left"
-                      width={(innerWidth - 1) / 2}
-                      handleStyle={handleStyle}
-                      handleColor={handleColor}
-                      isOpen={openStates[`${section.id}-left`]}
-                      onClick={() => toggleOpen(`${section.id}-left`)}
-                    />
-                    <Door
-                      position={[(innerWidth - 1) / 4, 0, depth / 2 - PANEL_THICKNESS / 2]}
-                      args={[(innerWidth - 1) / 2 - 0.5, sectionHeight - 1, PANEL_THICKNESS]}
-                      color={doorColor}
-                      finish={doorFinish}
-                      woodPattern={doorWoodPattern}
-                      side="right"
-                      width={(innerWidth - 1) / 2}
-                      handleStyle={handleStyle}
-                      handleColor={handleColor}
-                      isOpen={openStates[`${section.id}-right`]}
-                      onClick={() => toggleOpen(`${section.id}-right`)}
-                    />
-                  </>
-                )}
-              </group>
-            </group>
-          );
-        } else {
-          return (
-            <group key={section.id}>
-              {divider}
-              <Drawer
-                position={[0, sectionCenterY, PANEL_THICKNESS / 2]}
-                args={[innerWidth - 1, sectionHeight - 1, innerDepth - 1]}
-                color={drawerColor}
-                finish={drawerFinish}
-                woodPattern={drawerWoodPattern}
-                depth={innerDepth}
-                handleStyle={handleStyle}
-                handleColor={handleColor}
-                interiorColor={interiorColor}
-                isOpen={openStates[section.id]}
-                onClick={() => toggleOpen(section.id)}
-              />
-            </group>
-          );
-        }
+        );
       })}
+
+      {/* COMPARTMENTS IN EACH SECTION */}
+      {sections.map((section, sIdx) => {
+        const sectionW = (innerWidth - (numSections - 1) * PANEL_THICKNESS) / numSections;
+        const startX = -innerWidth / 2 + sIdx * (sectionW + PANEL_THICKNESS);
+        const centerX = startX + sectionW / 2;
+
+        return (
+          <group key={section.id}>
+            {section.compartments.map((comp) => {
+              // posY is 0 to 1, representing bottom to top of interior
+              // But 0 should be slightly off the floor, so Y goes from -innerHeight/2 to +innerHeight/2
+              const yLocal = -innerHeight / 2 + (comp.posY * innerHeight);
+
+              return (
+                <GLTFCompartment
+                  key={comp.id}
+                  comp={comp}
+                  sectionW={sectionW}
+                  innerDepth={innerDepth}
+                  innerHeight={innerHeight}
+                  yLocal={yLocal}
+                  centerX={centerX}
+                  activeTool={activeTool}
+                  sectionId={section.id}
+                  setDragging={setDragging}
+                  removeCompartment={removeCompartment}
+                />
+              );
+            })}
+          </group>
+        );
+      })}
+
+      {/* GLOBAL DOORS */}
+      {globalDoorType !== 'none' && (
+        <group position={[0, 0, depth / 2]}>
+          {globalDoorType === 'hinged' && (
+            <>
+              <Door
+                position={[-innerWidth / 4, 0, 0]}
+                args={[innerWidth / 2 - 0.2, innerHeight - 0.2, PANEL_THICKNESS]}
+                color={doorColor} finish={doorFinish} woodTexture={doorTex} woodTint={doorWoodTint}
+                side="left" width={innerWidth / 2}
+                handleStyle={handleStyle} handleColor={handleColor} handleFinish={handleFinish} handleSize={handleSize}
+                doorMirror={doorMirror} doorMirrorLights={doorMirrorLights} lightTemperature={lightTemperature}
+                isOpen={openStates['global-door-left']} onClick={() => toggleOpen('global-door-left')}
+                cabinetW={width} cabinetH={height} globalLightsOn={globalLightsOn}
+              />
+              <Door
+                position={[innerWidth / 4, 0, 0]}
+                args={[innerWidth / 2 - 0.2, innerHeight - 0.2, PANEL_THICKNESS]}
+                color={doorColor} finish={doorFinish} woodTexture={doorTex} woodTint={doorWoodTint}
+                side="right" width={innerWidth / 2}
+                handleStyle={handleStyle} handleColor={handleColor} handleFinish={handleFinish} handleSize={handleSize}
+                doorMirror={doorMirror} doorMirrorLights={doorMirrorLights} lightTemperature={lightTemperature}
+                isOpen={openStates['global-door-right']} onClick={() => toggleOpen('global-door-right')}
+                cabinetW={width} cabinetH={height} globalLightsOn={globalLightsOn}
+              />
+            </>
+          )}
+
+          {globalDoorType === 'sliding' && (
+            <>
+              {/* Sliding Door Back */}
+              <Door
+                position={[-innerWidth / 4, 0, 0.5]}
+                args={[innerWidth / 2 + 2, innerHeight - 0.2, PANEL_THICKNESS]}
+                color={doorColor} finish={doorFinish} woodTexture={doorTex} woodTint={doorWoodTint}
+                side="left" width={innerWidth / 2}
+                handleStyle={handleStyle} handleColor={handleColor} handleFinish={handleFinish} handleSize={handleSize}
+                doorMirror={doorMirror} doorMirrorLights={doorMirrorLights} lightTemperature={lightTemperature}
+                isSliding={true}
+                isOpen={openStates['global-door-slide-0'] || false} onClick={() => toggleOpen('global-door-slide-0')}
+                cabinetW={width} cabinetH={height} globalLightsOn={globalLightsOn}
+              />
+              {/* Sliding Door Front */}
+              <Door
+                position={[innerWidth / 4, 0, 0.5 + PANEL_THICKNESS + 0.5]}
+                args={[innerWidth / 2 + 2, innerHeight - 0.2, PANEL_THICKNESS]}
+                color={doorColor} finish={doorFinish} woodTexture={doorTex} woodTint={doorWoodTint}
+                side="right" width={innerWidth / 2}
+                handleStyle={handleStyle} handleColor={handleColor} handleFinish={handleFinish} handleSize={handleSize}
+                doorMirror={doorMirror} doorMirrorLights={doorMirrorLights} lightTemperature={lightTemperature}
+                isSliding={true}
+                isOpen={openStates['global-door-slide-1'] || false} onClick={() => toggleOpen('global-door-slide-1')}
+                cabinetW={width} cabinetH={height} globalLightsOn={globalLightsOn}
+              />
+            </>
+          )}
+        </group>
+      )}
     </group>
   );
 }
+
+// Preload all dynamically generated GLTF assets into cache instantly
+Object.values(ASSET_MAP).forEach((asset: any) => {
+  useGLTF.preload(asset.url);
+});
