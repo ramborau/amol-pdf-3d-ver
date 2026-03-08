@@ -23,7 +23,7 @@ export interface Section {
 }
 
 interface CupboardState {
-  step: 1 | 2;
+  step: 1 | 2 | 3;
   width: number;
   height: number;
   depth: number;
@@ -69,7 +69,9 @@ interface CupboardState {
 
   generatedImages: string[];
 
-  setStep: (step: 1 | 2) => void;
+  floorTexture: string; // 'none' | 'marble-diamond' | 'herringbone-grey' | 'oak-plank'
+
+  setStep: (step: 1 | 2 | 3) => void;
   setDimensions: (width: number, height: number, depth: number) => void;
 
   setCabinetFinish: (finish: FinishType) => void;
@@ -105,11 +107,13 @@ interface CupboardState {
 
   setGlobalDoorType: (type: 'sliding' | 'hinged' | 'none') => void;
   setNumSections: (num: 2 | 3 | 4) => void;
+  setFloorTexture: (tex: string) => void;
 
   setActiveTool: (tool: BuilderTool) => void;
 
   setSections: (sections: Section[]) => void;
   updateSection: (id: string, updates: Partial<Section>) => void;
+  setColumnConfig: (sectionId: string, config: { shelves: number; drawers: number; hangingRod: boolean; loft: boolean }) => void;
   addCompartment: (sectionId: string, compartment: Compartment) => void;
   removeCompartment: (sectionId: string, compartmentId: string) => void;
   updateCompartment: (sectionId: string, compartmentId: string, updates: Partial<Compartment>, targetSectionId?: string) => void;
@@ -159,8 +163,8 @@ export const checkCollision = (sections: Section[], sectionId: string, ignoreCom
   const newTop = newPosY + heightRatio;
   const newBottom = newPosY;
 
-  // A tiny buffer to allow items to touch visually without triggering a strict overlap error
-  const buffer = 0.01;
+  // Minimum spacing between compartments to prevent visual overlap
+  const buffer = 0.03;
 
   for (const comp of section.compartments) {
     if (comp.id === ignoreCompartmentId) continue;
@@ -179,9 +183,9 @@ export const checkCollision = (sections: Section[], sectionId: string, ignoreCom
 
 export const useStore = create<CupboardState>((set) => ({
   step: 1,
-  width: 80,
-  height: 200,
-  depth: 50,
+  width: 6, // feet
+  height: 8, // feet
+  depth: 2, // feet
 
   cabinetFinish: 'matte',
   doorFinish: 'matte',
@@ -190,7 +194,7 @@ export const useStore = create<CupboardState>((set) => ({
 
   cabinetColor: '#F5F5F5',
   doorColor: '#F5F5F5',
-  drawerColor: '#F5F5F5',
+  drawerColor: '#FFFFFF',
   interiorColor: '#FFFFFF',
 
   cabinetWoodPattern: 'oak',
@@ -224,8 +228,21 @@ export const useStore = create<CupboardState>((set) => ({
 
   generatedImages: [],
 
+  floorTexture: 'oak-plank',
+
   setStep: (step) => set({ step }),
-  setDimensions: (width, height, depth) => set({ width, height, depth }),
+  setFloorTexture: (floorTexture) => set({ floorTexture }),
+  setDimensions: (width, height, depth) => set((state) => {
+    const numSections = Math.floor(width / 3) as 2 | 3 | 4;
+
+    // If sections need adjusting based on width
+    const newSections = [...state.sections];
+    while (newSections.length < numSections) {
+      newSections.push({ id: `s${Date.now()}-${newSections.length}`, compartments: [] });
+    }
+
+    return { width, height, depth, numSections, sections: newSections.slice(0, numSections) };
+  }),
 
   setCabinetFinish: (cabinetFinish) => set({ cabinetFinish }),
   setDoorFinish: (doorFinish) => set({ doorFinish }),
@@ -275,6 +292,62 @@ export const useStore = create<CupboardState>((set) => ({
   updateSection: (id, updates) => set((state) => ({
     sections: state.sections.map(s => s.id === id ? { ...s, ...updates } : s)
   })),
+  setColumnConfig: (sectionId, config) => set((state) => {
+    return {
+      sections: state.sections.map(s => {
+        if (s.id !== sectionId) return s;
+
+        const newCompartments: Compartment[] = [];
+        let currentY = 0.02; // Start from bottom
+
+        // Add Drawers at bottom
+        for (let i = 0; i < config.drawers; i++) {
+          newCompartments.push({
+            id: `c-drw-${Date.now()}-${i}`,
+            type: 'drawer_solid',
+            posY: currentY,
+            heightRatio: 0.075
+          });
+          currentY += 0.1; // Drawer spacing
+        }
+
+        // Add Shelves above drawers
+        for (let i = 0; i < config.shelves; i++) {
+          // ensure shelves don't overlap hanging rod if present
+          if (config.hangingRod && currentY > 0.65) break;
+          newCompartments.push({
+            id: `c-shlf-${Date.now()}-${i}`,
+            type: 'storage_shelf',
+            posY: currentY,
+            heightRatio: 0.05
+          });
+          currentY += 0.12; // Shelf spacing
+        }
+
+        // Hanging Rod
+        if (config.hangingRod) {
+          newCompartments.push({
+            id: `c-rod-${Date.now()}`,
+            type: 'hanging_rail',
+            posY: config.loft ? 0.75 : 0.85,
+            heightRatio: 0.05
+          });
+        }
+
+        // Loft (Top shelf acting as loft divider)
+        if (config.loft) {
+          newCompartments.push({
+            id: `c-loft-${Date.now()}`,
+            type: 'storage_shelf',
+            posY: 0.9,
+            heightRatio: 0.05
+          });
+        }
+
+        return { ...s, compartments: newCompartments };
+      })
+    };
+  }),
   addCompartment: (sectionId, compartment) => set((state) => ({
     sections: state.sections.map(s => s.id === sectionId ? { ...s, compartments: [...s.compartments, compartment] } : s)
   })),
@@ -420,16 +493,16 @@ export const useStore = create<CupboardState>((set) => ({
     };
   }),
   reset: () => set({
-    width: 80,
-    height: 200,
-    depth: 50,
+    width: 6,
+    height: 8,
+    depth: 2,
     cabinetFinish: 'matte',
     doorFinish: 'matte',
     drawerFinish: 'matte',
     interiorFinish: 'matte',
     cabinetColor: '#F5F5F5',
     doorColor: '#F5F5F5',
-    drawerColor: '#F5F5F5',
+    drawerColor: '#FFFFFF',
     interiorColor: '#FFFFFF',
     handleFinish: 'metallic',
     handleSize: 1.0,

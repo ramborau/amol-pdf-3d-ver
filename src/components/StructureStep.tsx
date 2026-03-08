@@ -1,6 +1,6 @@
 import React from 'react';
 import { useStore, CompartmentType } from '../store';
-import { Columns, DoorClosed, ArrowLeftRight, Ban, LayoutList, Layers, MousePointer2, Minus, Trash2, Wand2 } from 'lucide-react';
+import { DoorClosed, ArrowLeftRight, Ban, LayoutList, Layers, MousePointer2, Minus, Trash2, Wand2 } from 'lucide-react';
 
 import { ASSET_MAP } from '../assetMap';
 
@@ -23,8 +23,9 @@ const CATALOG_ITEMS = Object.entries(ASSET_MAP).map(([id, data]) => ({
 export function StructureStep() {
   const {
     width, height, depth,
-    numSections, globalDoorType, activeTool, randomize,
-    setDimensions, setNumSections, setGlobalDoorType, setActiveTool
+    numSections, globalDoorType, activeTool, randomize, sections,
+    floorTexture,
+    setDimensions, setNumSections, setGlobalDoorType, setActiveTool, setColumnConfig, setFloorTexture
   } = useStore();
 
   return (
@@ -35,48 +36,66 @@ export function StructureStep() {
 
         <div>
           <div className="flex justify-between items-end mb-2">
-            <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">Width</label>
-            <span className="text-sm font-bold text-[#075e54]">{width} cm</span>
+            <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">Height</label>
+            <span className="text-sm font-bold text-[#075e54]">{height} ft</span>
           </div>
-          <input type="range" min="40" max="400" value={width} onChange={(e) => setDimensions(Number(e.target.value), height, depth)} className="w-full accent-[#075e54]" />
+          <input type="range" min="6" max="12" step="1" value={height} onChange={(e) => setDimensions(width, Number(e.target.value), depth)} className="w-full accent-[#075e54]" />
         </div>
         <div>
           <div className="flex justify-between items-end mb-2">
-            <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">Height</label>
-            <span className="text-sm font-bold text-[#075e54]">{height} cm</span>
+            <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">Width</label>
+            <span className="text-sm font-bold text-[#075e54]">{width} ft</span>
           </div>
-          <input type="range" min="100" max="350" value={height} onChange={(e) => setDimensions(width, Number(e.target.value), depth)} className="w-full accent-[#075e54]" />
+          <div className="flex bg-gray-100 p-1 rounded-xl">
+             {[3, 6, 9].map(w => (
+               <button
+                  key={w}
+                  onClick={() => setDimensions(w, height, depth)}
+                  className={`flex-1 py-1 rounded-lg text-sm font-semibold transition-all ${width === w ? 'bg-white text-[#075e54] shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
+               >
+                 {w} ft
+               </button>
+             ))}
+          </div>
         </div>
         <div>
           <div className="flex justify-between items-end mb-2">
             <label className="text-xs font-bold text-gray-500 uppercase tracking-wider">Depth</label>
-            <span className="text-sm font-bold text-[#075e54]">{depth} cm</span>
+            <span className="text-sm font-bold text-[#075e54]">{depth} ft (Fixed)</span>
           </div>
-          <input type="range" min="30" max="100" value={depth} onChange={(e) => setDimensions(width, height, Number(e.target.value))} className="w-full accent-[#075e54]" />
+        </div>
+
+        {/* Floor Texture */}
+        <div>
+          <label className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-2 block">Floor Pattern</label>
+          <div className="grid grid-cols-4 gap-2">
+            <button
+              onClick={() => setFloorTexture('none')}
+              className={`aspect-square rounded-lg border-2 transition-all flex items-center justify-center text-[10px] font-bold ${floorTexture === 'none' ? 'border-[#075e54] bg-[#075e54]/10 text-[#075e54]' : 'border-gray-200 text-gray-400 hover:border-gray-300'}`}
+            >
+              None
+            </button>
+            {[
+              { id: 'marble-diamond', label: 'Marble', img: '/images/floors/marble-diamond.png' },
+              { id: 'herringbone-grey', label: 'Herringbone', img: '/images/floors/herringbone-grey.png' },
+              { id: 'oak-plank', label: 'Oak Plank', img: '/images/floors/oak-plank.png' }
+            ].map(f => (
+              <button
+                key={f.id}
+                onClick={() => setFloorTexture(f.id)}
+                className={`aspect-square rounded-lg border-2 transition-all overflow-hidden relative group ${floorTexture === f.id ? 'border-[#075e54] scale-105 shadow-md' : 'border-gray-200 hover:border-gray-300'}`}
+              >
+                <img src={f.img} alt={f.label} className="w-full h-full object-cover" />
+                <div className="absolute inset-x-0 bottom-0 bg-black/50 text-white text-[8px] font-bold py-0.5">{f.label}</div>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
       {/* Global Configuration */}
       <div className="space-y-6 flex-1 bg-white p-5 rounded-2xl border border-gray-100 shadow-sm relative overflow-hidden">
         <div className="absolute top-0 left-0 w-1 h-full bg-[#128c7e]" />
-
-        <div>
-          <div className="flex items-center gap-2 mb-3">
-            <Columns className="w-4 h-4 text-[#128c7e]" />
-            <label className="text-xs font-bold text-gray-600 uppercase tracking-widest">Internal Sections</label>
-          </div>
-          <div className="flex bg-gray-100 p-1 rounded-xl">
-             {[2, 3, 4].map(num => (
-               <button
-                  key={num}
-                  onClick={() => setNumSections(num as any)}
-                  className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-all ${numSections === num ? 'bg-white text-[#075e54] shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}
-               >
-                 {num} Columns
-               </button>
-             ))}
-          </div>
-        </div>
 
         <div>
           <div className="flex items-center gap-2 mb-3">
@@ -122,67 +141,88 @@ export function StructureStep() {
         <div className="mt-8 pt-6 border-t border-gray-100 flex flex-col h-[500px]">
            <div className="flex items-center gap-2 mb-2">
              <LayoutList className="w-4 h-4 text-[#128c7e]" />
-             <label className="text-xs font-bold text-gray-600 uppercase tracking-widest">Interior Catalog</label>
+             <label className="text-xs font-bold text-gray-600 uppercase tracking-widest">Internal Configurator</label>
            </div>
 
-           <div className="flex justify-between items-center mb-4 bg-blue-50 p-3 rounded-lg border border-blue-100">
-             <p className="text-xs text-blue-700 font-medium">Drag items onto the 3D wardrobe.</p>
-             <div className="flex gap-2">
+           <div className="flex gap-2 overflow-x-auto pb-2 custom-scrollbar">
+             {Array.from({ length: numSections }).map((_, i) => (
                <button
-                 onClick={() => randomize()}
-                 className="flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-bold transition-all bg-indigo-500 text-white shadow-md hover:bg-indigo-600"
+                 key={i}
+                 onClick={() => setActiveTool(`edit-s${i}` as any)}
+                 className={`px-4 py-2 rounded-lg text-sm font-bold whitespace-nowrap transition-all ${activeTool === `edit-s${i}` || (activeTool === 'none' && i === 0) ? 'bg-[#075e54] text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
                >
-                 <Wand2 className="w-4 h-4" />
-                 Random Interior
+                 Column {i + 1}
                </button>
-               <button
-                 onClick={() => setActiveTool(activeTool === 'delete' ? 'none' : 'delete')}
-                 className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-bold transition-all ${activeTool === 'delete' ? 'bg-red-500 text-white shadow-md' : 'bg-white text-red-500 border border-red-200 hover:bg-red-50'}`}
-               >
-                 <Trash2 className="w-4 h-4" />
-                 Delete Tool
-               </button>
-             </div>
-           </div>
-
-           <div className="flex-1 overflow-y-auto pr-2 space-y-6 custom-scrollbar">
-             {Array.from(new Set(CATALOG_ITEMS.map(item => item.category))).map(category => (
-               <div key={category}>
-                 <h4 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2 sticky top-0 bg-white py-1 z-10">{category}</h4>
-                 <div className="grid grid-cols-2 gap-2">
-                   {CATALOG_ITEMS.filter(item => item.category === category).map(item => {
-                     const Icon = item.icon;
-                     return (
-                       <div
-                         key={item.id}
-                         draggable
-                         onDragStart={(e) => {
-                           e.dataTransfer.setData('compartmentType', item.id);
-                           e.dataTransfer.effectAllowed = 'copy';
-                         }}
-                         className="flex flex-col items-center gap-2 p-3 rounded-xl border border-gray-200 bg-gray-50 hover:border-[#075e54] hover:bg-white transition-all cursor-grab active:cursor-grabbing group"
-                       >
-                         <div className="relative w-10 h-10 flex items-center justify-center">
-                           <img
-                             src={`/images/thumbnails/${item.id}.jpg`}
-                             alt={item.label}
-                             className="w-full h-full object-contain drop-shadow-sm transition-transform group-hover:scale-110"
-                             onError={(e) => {
-                               e.currentTarget.style.display = 'none';
-                               if (e.currentTarget.nextElementSibling) {
-                                 e.currentTarget.nextElementSibling.classList.remove('hidden');
-                               }
-                             }}
-                           />
-                           <Icon className="w-6 h-6 text-gray-400 group-hover:text-[#075e54] transition-colors hidden" />
-                         </div>
-                         <span className="font-bold text-[10px] text-center text-gray-600 leading-tight">{item.label}</span>
-                       </div>
-                     );
-                   })}
-                 </div>
-               </div>
              ))}
+           </div>
+
+           {/* Per-Column Settings */}
+           <div className="flex-1 overflow-y-auto mt-4 space-y-6">
+             {Array.from({ length: numSections }).map((_, colIndex) => {
+               const isActive = activeTool === `edit-s${colIndex}` || (activeTool === 'none' && colIndex === 0 && !activeTool.startsWith('edit-s'));
+               if (!isActive) return null;
+
+               const section = sections[colIndex];
+               const currentShelves = section?.compartments.filter(c => c.type === 'storage_shelf' && c.posY !== 0.9).length || 0;
+               const currentDrawers = section?.compartments.filter(c => c.type === 'drawer_solid').length || 0;
+               const currentRod = section?.compartments.some(c => c.type === 'hanging_rail') || false;
+               const currentLoft = section?.compartments.some(c => c.type === 'storage_shelf' && c.posY === 0.9) || false;
+
+               const updateConfig = (updates: any) => {
+                 if (!section) return;
+                 setColumnConfig(section.id, {
+                   shelves: currentShelves,
+                   drawers: currentDrawers,
+                   hangingRod: currentRod,
+                   loft: currentLoft,
+                   ...updates
+                 });
+               };
+
+               return (
+                 <div key={colIndex} className="p-4 bg-gray-50 rounded-xl border border-gray-200 flex flex-col gap-6">
+                   {/* Shelves */}
+                   <div>
+                     <div className="flex justify-between items-end mb-2">
+                       <label className="text-xs font-bold text-gray-700 uppercase">Shelves</label>
+                       <span className="text-xs font-bold text-[#075e54]">{currentShelves}</span>
+                     </div>
+                     <input type="range" min="0" max="6" step="1" value={currentShelves} onChange={(e) => updateConfig({ shelves: Number(e.target.value) })} className="w-full accent-[#075e54]" />
+                   </div>
+
+                   {/* Drawers */}
+                   <div>
+                     <div className="flex justify-between items-end mb-2">
+                       <label className="text-xs font-bold text-gray-700 uppercase">Drawers (Bottom)</label>
+                       <span className="text-xs font-bold text-[#075e54]">{currentDrawers}</span>
+                     </div>
+                     <input type="range" min="0" max="6" step="1" value={currentDrawers} onChange={(e) => updateConfig({ drawers: Number(e.target.value) })} className="w-full accent-[#075e54]" />
+                   </div>
+
+                   {/* Hanging Rod */}
+                   <div className="flex items-center justify-between">
+                     <label className="text-xs font-bold text-gray-700 uppercase">Hanging Rod</label>
+                     <button
+                       onClick={() => updateConfig({ hangingRod: !currentRod })}
+                       className={`w-12 h-6 rounded-full p-1 transition-colors ${currentRod ? 'bg-[#075e54]' : 'bg-gray-300'}`}
+                     >
+                       <div className={`w-4 h-4 rounded-full bg-white transition-transform ${currentRod ? 'translate-x-6' : 'translate-x-0'}`} />
+                     </button>
+                   </div>
+
+                   {/* Loft */}
+                   <div className="flex items-center justify-between">
+                     <label className="text-xs font-bold text-gray-700 uppercase">Loft (Top Section)</label>
+                     <button
+                       onClick={() => updateConfig({ loft: !currentLoft })}
+                       className={`w-12 h-6 rounded-full p-1 transition-colors ${currentLoft ? 'bg-[#075e54]' : 'bg-gray-300'}`}
+                     >
+                       <div className={`w-4 h-4 rounded-full bg-white transition-transform ${currentLoft ? 'translate-x-6' : 'translate-x-0'}`} />
+                     </button>
+                   </div>
+                 </div>
+               );
+             })}
            </div>
         </div>
 

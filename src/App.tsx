@@ -12,6 +12,7 @@ import { StructureStep } from './components/StructureStep';
 import { StyleStep } from './components/StyleStep';
 import { RenderModal } from './components/RenderModal';
 import { DimensionsOverlay } from './components/DimensionsOverlay';
+import { GenerateStep } from './components/GenerateStep';
 import { Maximize, Camera, Box, Shuffle, RotateCcw,
   Save, Share2, LockOpen, Lock, ShoppingCart, Image as ImageIcon, Loader2, Lightbulb, LightbulbOff
 } from 'lucide-react';
@@ -40,10 +41,10 @@ function calcPrice(state: ReturnType<typeof useStore.getState>) {
   const { width, height, depth, sections, cabinetFinish, doorFinish, drawerFinish,
     cabinetWoodPattern, handleStyle } = state;
 
-  const volumePrice = (width * height * depth) / 1000 * 120;
+  const volumePrice = (width * height * depth) * 120; // 1ft³ roughly mapped or fixed pricing
   const sectionCount = sections.length;
-  const doorSections = sections.filter(s => s.type === 'doors').length;
-  const drawerSections = sections.filter(s => s.type === 'drawers').length;
+  const doorSections = state.globalDoorType === 'none' ? 0 : 2; // Approximated
+  const drawerSections = sections.reduce((acc, s) => acc + s.compartments.filter(c => c.type === 'drawer_solid').length, 0);
 
   const finishMultiplier =
     (cabinetFinish === 'glossy' ? 1.3 : cabinetFinish === 'wood' ? 1.4 : cabinetFinish === 'metallic' ? 1.5 : 1.0) *
@@ -218,10 +219,14 @@ export default function App() {
               className={`flex-1 py-4 text-xs font-semibold uppercase tracking-wider transition-colors ${step === 2 ? 'text-[#075e54] border-b-2 border-[#075e54] bg-[#075e54]/5' : 'text-gray-500 hover:bg-gray-50'}`}>
               2. Styling
             </button>
+            <button onClick={() => setStep(3)}
+              className={`flex-1 py-4 text-xs font-semibold uppercase tracking-wider transition-colors ${step === 3 ? 'text-[#075e54] border-b-2 border-[#075e54] bg-[#075e54]/5' : 'text-gray-500 hover:bg-gray-50'}`}>
+              3. Generate
+            </button>
           </div>
 
           <div className="flex-1 overflow-y-auto p-5">
-            {step === 1 ? <StructureStep /> : <StyleStep />}
+            {step === 1 ? <StructureStep /> : step === 2 ? <StyleStep /> : <GenerateStep />}
           </div>
 
           <div className="p-4 border-t border-gray-100 shrink-0 bg-gray-50 flex gap-2">
@@ -254,24 +259,47 @@ export default function App() {
             ))}
           </div>
 
-          <Canvas gl={{ preserveDrawingBuffer: true }} shadows camera={{ position: [200, 150, 300], fov: 45 }}>
+          <Canvas gl={{ preserveDrawingBuffer: true }} shadows="soft" camera={{ position: [60, 160, 250], fov: 35 }}>
             <color attach="background" args={[canvasBg]} />
-            <ambientLight intensity={0.6} />
-            <directionalLight castShadow position={[100, 200, 100]} intensity={1.5} shadow-mapSize={[1024, 1024]} />
+            <ambientLight intensity={0.3} />
+            <directionalLight
+              castShadow
+              position={[80, 300, 200]}
+              intensity={1.2}
+              shadow-mapSize={[2048, 2048]}
+              shadow-bias={-0.0005}
+              shadow-camera-left={-400}
+              shadow-camera-right={400}
+              shadow-camera-top={400}
+              shadow-camera-bottom={-100}
+              shadow-camera-near={1}
+              shadow-camera-far={800}
+            />
+            <directionalLight position={[-100, 150, 200]} intensity={0.2} />
 
             <Suspense fallback={<CanvasLoader />}>
               {/* @ts-ignore */}
-              <Bounds fit clip observe margin={1.2} ref={boundsRef}>
+              <Bounds fit clip observe margin={1.4} ref={boundsRef}>
                 <Cupboard3D />
               </Bounds>
-              <Environment files="/images/bedroom-reflection.jpg" />
-              <ContactShadows position={[0, 0, 0]} opacity={0.4} scale={400} blur={2} far={100} />
+              <Environment files="/images/bedroom-reflection.jpg" background={false} />
+              <ContactShadows position={[0, -0.1, 0]} opacity={0.5} scale={600} blur={2} far={200} resolution={1024} />
               <EffectComposer>
-                <Bloom luminanceThreshold={1} mipmapBlur intensity={1.5} />
+                <Bloom luminanceThreshold={1} mipmapBlur intensity={1.0} />
               </EffectComposer>
             </Suspense>
 
-            <OrbitControls ref={orbitRef} makeDefault minPolarAngle={0} maxPolarAngle={Math.PI / 2} minDistance={100} maxDistance={800} />
+            <OrbitControls
+              ref={orbitRef}
+              makeDefault
+              minPolarAngle={0.4}
+              maxPolarAngle={Math.PI / 2.15}
+              minAzimuthAngle={-Math.PI / 3}
+              maxAzimuthAngle={Math.PI / 3}
+              minDistance={180}
+              maxDistance={380}
+              enablePan={false}
+            />
           </Canvas>
 
           {/* Generated Gallery Thumbnails */}
@@ -321,7 +349,7 @@ export default function App() {
             <button onClick={startGenerating}
               className="flex items-center gap-2 px-5 py-2.5 bg-gradient-to-r from-[#075e54] to-[#128c7e] text-white font-semibold rounded-xl hover:opacity-90 transition-opacity shadow-md shadow-[#128c7e]/30 text-sm">
               <Camera className="w-5 h-5" />
-              BotPe™ AI Render
+              SEQ™ AI Render
             </button>
           </div>
 

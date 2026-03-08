@@ -13,7 +13,7 @@ interface RenderModalProps {
 }
 
 export function RenderModal({ type, dataUrl, initialImages = [], activeIndex = 0, onSave, onClose }: RenderModalProps) {
-  const { cabinetColor, cabinetFinish, doorColor, doorFinish, handleColor, handleStyle, interiorFinish, interiorColor } = useStore();
+  const { width, height, depth, cabinetColor, cabinetFinish, doorColor, doorFinish, drawerColor, drawerFinish, handleColor, handleStyle, interiorFinish, interiorColor, sections, numSections } = useStore();
   const [rendering, setRendering] = useState(type === 'generate');
   const [renderedImages, setRenderedImages] = useState<string[]>(initialImages);
   const [currentSlide, setCurrentSlide] = useState(activeIndex);
@@ -57,40 +57,61 @@ export function RenderModal({ type, dataUrl, initialImages = [], activeIndex = 0
 
       const ai = new GoogleGenAI({ apiKey });
 
-      const designContext = `This is an exact 3D model snapshot of a cupboard. You must perform a strict high-fidelity rendering of this specific design. Do NOT alter the exterior colors, geometry, or materials under any circumstances. Your objective is to realistically render the existing shape and decorate the internal compartments (drawers, shelves, hanging bars) with hyper-realistic items if visible. The exterior shell must remain exactly as shown. The cabinet exterior is ${cabinetFinish} ${cabinetColor}. The doors are ${doorFinish} ${doorColor}. The handles are ${handleStyle} ${handleColor}. The interior is ${interiorFinish} ${interiorColor}. Never change these base colors or structures. Only add realistic lighting, shadowing, fabrics, and interior artifacts.`;
+      // Build dimensions strings
+      const widthMM = Math.round(width * 304.8);
+      const heightMM = Math.round(height * 304.8);
+      const depthMM = Math.round(depth * 304.8);
+      const dimStr = `${width}ft × ${height}ft × ${depth}ft (${widthMM}mm × ${heightMM}mm × ${depthMM}mm)`;
 
-      // Generate 6 specific variations from info.md
+      // Build interior layout description
+      const layoutParts = sections.map((s, i) => {
+        const items = s.compartments.map(c => c.type.replace(/_/g, ' ')).join(', ');
+        return `Column ${i + 1}: ${items || 'empty'}`;
+      });
+      const layoutDesc = layoutParts.join('. ');
+
+      const designContext = `This is an exact 3D model snapshot of a wardrobe cupboard. Exact dimensions: ${dimStr}, ${numSections} columns. You must perform a strict high-fidelity rendering of this specific design. Do NOT alter the exterior colors, geometry, or materials under any circumstances. Your objective is to realistically render the existing shape and decorate the internal compartments (drawers, shelves, hanging bars) with hyper-realistic items if visible. The exterior shell must remain exactly as shown. The cabinet exterior is ${cabinetFinish} ${cabinetColor}. The doors are ${doorFinish} ${doorColor}. The drawers are ${drawerFinish} ${drawerColor}. The handles are ${handleStyle} ${handleColor}. The interior is ${interiorFinish} ${interiorColor}. Interior layout: ${layoutDesc}. Never change these base colors or structures. Only add realistic lighting, shadowing, fabrics, and interior artifacts.`;
+
+      // Generate 4 specific variations
       const prompts = [
         `${designContext} A photorealistic, wide-angle architectural shot of a modern, airy bedroom. The focal point is a large, sleek wardrobe cupboard featuring a seamless "Design and Canvas" aesthetic. Soft morning sunlight filters through sheer white curtains, casting gentle shadows. A neatly styled bed is partially visible in the foreground. 8k resolution, cinematic lighting, highly detailed interior design.`,
         `${designContext} A cozy, contemporary bedroom interior at dusk. A built-in floor-to-ceiling cupboard matching the "Design and Canvas" style, featuring textured fabric-like panels and minimalist handles. Warm ambient light from a bedside lamp illuminates the texture of the cupboard doors. Luxurious, relaxing atmosphere, photorealistic, Unreal Engine 5 render style.`,
         `${designContext} An angled medium shot in a stylish master bedroom focusing on a premium canvas-finished cupboard. The cupboard has a subtle two-tone design with natural wood and off-white canvas textures. Minimalist decor, a modern rug on the floor, sharp focus, 85mm lens, photorealistic interior photography.`,
-        `${designContext} A modern, minimalist hallway featuring a flush, built-in storage cupboard. The cupboard doors have a distinct, elegant canvas-cloth texture in soft warm gray, without visible handles (push-to-open style). A tall indoor olive tree sits in a concrete planter next to it. Natural lighting from a nearby skylight, clean lines, high-end architectural digest style.`,
-        `${designContext} A highly detailed interior view of an open modern wardrobe cupboard. The internal shelving is beautifully contrasting with the exterior doors. Neatly organized shelves, a few hanging garments in neutral tones, and integrated warm LED strip lighting illuminating the wardrobe's interior. Photorealistic, 8k.`,
-        `${designContext} An extreme macro close-up shot of a modern cupboard door. The image highlights the intricate, tactile woven thread texture of the canvas-finished surface. A sleek minimalist handle sits in sharp focus. Shallow depth of field, stunning material realism, high-fidelity texture render.`
+        `${designContext} A highly detailed interior view of an open modern wardrobe cupboard. The internal shelving is beautifully contrasting with the exterior doors. Neatly organized shelves, a few hanging garments in neutral tones, and integrated warm LED strip lighting illuminating the wardrobe's interior. Photorealistic, 8k.`
       ];
 
       const promises = prompts.map(prompt =>
         ai.models.generateContent({
-          model: 'gemini-2.5-pro',
+          model: 'gemini-3.1-flash-image-preview',
           contents: {
             parts: [
               { inlineData: { data: dataUrl.split(',')[1], mimeType: 'image/jpeg' } },
-              { text: prompt }
+              { text: `${prompt}\n\nIMPORTANT: You MUST generate and return an image. Do not describe the image in text.` }
             ]
+          },
+          config: {
+            responseModalities: ['TEXT', 'IMAGE'],
+            imageConfig: {
+              aspectRatio: '16:9',
+              imageSize: '2K',
+            },
           }
         }).then(response => {
           const parts = response.candidates?.[0]?.content?.parts;
-          const imagePart = parts?.find(p => p.inlineData);
-          const textPart = parts?.find(p => p.text);
-          if (imagePart) {
-            return `data:${imagePart.inlineData.mimeType};base64,${imagePart.inlineData.data}`;
-          } else if (textPart) {
-             throw new Error(`Model returned text: ${textPart.text.substring(0, 100)}...`);
+          if (!parts) return null;
+          // Find the first image part in the response
+          for (const part of parts) {
+            if (part.inlineData) {
+              return `data:${part.inlineData.mimeType};base64,${part.inlineData.data}`;
+            }
           }
+          // No image found — log but don't throw so other requests can succeed
+          const textPart = parts.find(p => p.text);
+          console.warn("Model returned text instead of image:", textPart?.text?.substring(0, 100));
           return null;
         }).catch(err => {
           console.error("Error generating image:", err);
-          throw err; // Throw to the outer try/catch
+          return null; // Don't throw — let other parallel requests succeed
         })
       );
 
@@ -154,7 +175,7 @@ export function RenderModal({ type, dataUrl, initialImages = [], activeIndex = 0
         {/* Header */}
         <div className="p-5 border-b border-white/10 flex items-center justify-between shrink-0 bg-gradient-to-r from-[#075e54]/20 to-[#128c7e]/20">
           <div>
-            <h2 className="text-xl font-bold text-white tracking-tight">BotPe™ AI Gallery</h2>
+            <h2 className="text-xl font-bold text-white tracking-tight">SEQ™ AI Gallery</h2>
             {renderedImages.length > 0 && (
               <p className="text-xs text-[#128c7e] font-semibold uppercase tracking-wider mt-1">Image {currentSlide + 1} of {renderedImages.length}</p>
             )}
@@ -194,10 +215,10 @@ export function RenderModal({ type, dataUrl, initialImages = [], activeIndex = 0
               </div>
 
               <h3 className="text-3xl font-extrabold text-white mb-3 tracking-tight drop-shadow-lg relative z-10">
-                Generating BotPe™ AI Renders
+                Generating SEQ™ AI Renders
               </h3>
               <p className="text-gray-300 font-medium max-w-md relative z-10 text-lg">
-                Please wait while our engine renders 6 photorealistic rooms and close-ups...
+                Please wait while our engine renders 4 photorealistic rooms...
               </p>
 
               <style>{`
